@@ -178,7 +178,7 @@ export async function bulkImportProducts(
 ) {
   return withWrite(async () => {
     const db = await getDb();
-     
+
     try {
       for (const r of rows) {
         if (!r.name?.trim()) continue;
@@ -186,15 +186,15 @@ export async function bulkImportProducts(
         await db.execute(
           `INSERT INTO products (name, price, cost, barcode, stock, category, company)
            VALUES ($1,$2,$3,$4,$5,$6,$7)
-           ON CONFLICT(barcode) WHERE barcode != '' DO UPDATE SET
+           ON CONFLICT(barcode) WHERE barcode IS NOT NULL AND barcode != '' DO UPDATE SET
              name=excluded.name, price=excluded.price, cost=excluded.cost,
              stock=excluded.stock, category=excluded.category, company=excluded.company`,
-          [r.name.trim(), r.price || 0, r.cost || 0, code, r.stock || 0, r.category || "General", r.company || ""]
+          [r.name.trim(), r.price || 0, r.cost || 0, code, Math.max(0, r.stock || 0), r.category || "General", r.company || ""]
         );
       }
-      
+
     } catch (e) {
-      
+
       throw e;
     }
   });
@@ -275,10 +275,9 @@ export async function saveSaleAtomic(args: {
         );
       }
 
-      
       return saleId;
     } catch (e) {
-      
+
       throw e;
     }
   });
@@ -348,10 +347,11 @@ export interface BackupData {
 export async function saveProduct(p: { id?: number | null; name: string; price: number; cost: number; barcode: string; stock: number; category: string; company: string }): Promise<void> {
   return withWrite(async () => {
     const db = await getDb();
+    const safeStock = Math.max(0, p.stock || 0);
     if (p.id) {
-      await db.execute("UPDATE products SET name=$1, price=$2, cost=$3, barcode=$4, stock=$5, category=$6, company=$7 WHERE id=$8", [p.name, p.price, p.cost, p.barcode, p.stock, p.category, p.company, p.id]);
+      await db.execute("UPDATE products SET name=$1, price=$2, cost=$3, barcode=$4, stock=$5, category=$6, company=$7 WHERE id=$8", [p.name, p.price, p.cost, p.barcode, safeStock, p.category, p.company, p.id]);
     } else {
-      await db.execute("INSERT INTO products (name, price, cost, barcode, stock, category, company) VALUES ($1,$2,$3,$4,$5,$6,$7)", [p.name, p.price, p.cost, p.barcode, p.stock, p.category, p.company]);
+      await db.execute("INSERT INTO products (name, price, cost, barcode, stock, category, company) VALUES ($1,$2,$3,$4,$5,$6,$7)", [p.name, p.price, p.cost, p.barcode, safeStock, p.category, p.company]);
     }
   });
 }
@@ -370,7 +370,6 @@ export async function processReturn(args: { saleId: number; itemId: number; prod
     const refund = args.price * args.qty;
     const profitToCut = Math.max(0, (args.price - args.cost) * args.qty);
 
-     
     try {
       if (args.productId) {
         await db.execute("UPDATE products SET stock = stock + $1 WHERE id=$2", [args.qty, args.productId]);
@@ -391,7 +390,7 @@ export async function processReturn(args: { saleId: number; itemId: number; prod
 
       const newTotal = args.saleTotal - refund;
       const newProfit = Math.max(0, args.saleProfit - profitToCut);
-      // ✅ FIX: Full Return pe Sale DELETE mat karo - total 0 karke saboot rakho
+      // FIX: Full Return pe Sale DELETE mat karo - total 0 karke saboot rakho
       if (newTotal <= 0) {
         await db.execute("UPDATE sales SET total=$1, profit=$2, change_amt=$3 WHERE id=$4", [0, 0, 0, args.saleId]);
       } else {
@@ -401,9 +400,8 @@ export async function processReturn(args: { saleId: number; itemId: number; prod
         await db.execute("UPDATE sales SET total=$1, profit=$2, change_amt=$3 WHERE id=$4", [newTotal, newProfit, newChange, args.saleId]);
       }
 
-      
     } catch (e) {
-      
+
       throw e;
     }
   });
@@ -413,7 +411,7 @@ export async function processReturn(args: { saleId: number; itemId: number; prod
 export async function addKhataPayment(customerId: number, amount: number): Promise<number> {
   return withWrite(async () => {
     const db = await getDb();
-     
+
     try {
       const fresh = await db.select<{ total_udhar: number }[]>("SELECT total_udhar FROM customers WHERE id=$1", [customerId]);
       const realUdhar = fresh[0]?.total_udhar ?? 0;
@@ -421,10 +419,10 @@ export async function addKhataPayment(customerId: number, amount: number): Promi
       if (amount > realUdhar) throw new Error(`Baqi sirf Rs ${realUdhar} hai`);
       await db.execute("UPDATE customers SET total_udhar = MAX(0, total_udhar - $1) WHERE id=$2", [amount, customerId]);
       await db.execute("INSERT INTO khata (customer_id, amount, note, type, created_at) VALUES ($1,$2,'Payment Received','paid', datetime('now','localtime'))", [customerId, amount]);
-      
+
       return Math.max(0, realUdhar - amount);
     } catch (e) {
-      
+
       throw e;
     }
   });
@@ -433,20 +431,19 @@ export async function addKhataPayment(customerId: number, amount: number): Promi
 export async function deleteCustomerKhata(customerId: number): Promise<void> {
   return withWrite(async () => {
     const db = await getDb();
-     
+
     try {
       const check = await db.select<{ total_udhar: number }[]>("SELECT total_udhar FROM customers WHERE id=$1", [customerId]);
-      if ((check[0]?.total_udhar ?? 0) > 0) throw new Error("Udhar baqi hai — pehle Wusool karo, phir Delete hoga");
+      if ((check[0]?.total_udhar ?? 0) > 0) throw new Error("Udhar baqi hai - pehle Wusool karo, phir Delete hoga");
       await db.execute("DELETE FROM khata WHERE customer_id=$1", [customerId]);
       await db.execute("DELETE FROM customers WHERE id=$1", [customerId]);
-      
+
     } catch (e) {
-      
+
       throw e;
     }
   });
 }
- 
 
 export async function restoreBackup(data: BackupData): Promise<{ pCount: number; sCount: number; kCount: number; skippedKhata: number }> {
   return withWrite(async () => {
@@ -456,25 +453,25 @@ export async function restoreBackup(data: BackupData): Promise<{ pCount: number;
     let kCount = 0;
     let skippedKhata = 0;
 
-    
     try {
       if (Array.isArray(data.products)) {
         for (const p of data.products) {
           const name = String(p.name ?? "");
           if (!name.trim()) continue;
           const barcode = normalizeBarcode(String(p.barcode ?? ""));
+          const safeStock = Math.max(0, Number(p.stock ?? 0) || 0);
           const existing = barcode
             ? await db.select<{ id: number }[]>("SELECT id FROM products WHERE REPLACE(UPPER(barcode), '-', '') = $1 LIMIT 1", [barcode])
             : await db.select<{ id: number }[]>("SELECT id FROM products WHERE name = $1 AND (barcode IS NULL OR barcode = '') LIMIT 1", [name]);
           if (existing.length > 0) {
             await db.execute(
               "UPDATE products SET name=$1, price=$2, cost=$3, barcode=$4, stock=$5, category=$6, company=$7 WHERE id=$8",
-              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, Number(p.stock ?? 0), String(p.category || "General"), String(p.company || ""), existing[0].id]
+              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, safeStock, String(p.category || "General"), String(p.company || ""), existing[0].id]
             );
           } else {
             await db.execute(
               "INSERT INTO products (name, price, cost, barcode, stock, category, company) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, Number(p.stock ?? 0), String(p.category || "General"), String(p.company || "")]
+              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, safeStock, String(p.category || "General"), String(p.company || "")]
             );
           }
           pCount++;
@@ -538,10 +535,9 @@ export async function restoreBackup(data: BackupData): Promise<{ pCount: number;
         await db.execute("UPDATE customers SET total_udhar=$1 WHERE id=$2", [correctUdhar, cust.id]);
       }
 
-      
       return { pCount, sCount, kCount, skippedKhata };
     } catch (e) {
-      
+
       throw e;
     }
   });

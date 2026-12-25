@@ -301,7 +301,7 @@ export default function ProductsPage() {
             {allCategories.map((c) => (<option key={c} value={c} />))}
           </datalist>
           <input className={input} placeholder="Company (optional)" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
-          <input className={`${input} bg-amber-50`} placeholder="Barcode (scan gun se) - khaali bhi chhor sakte ho" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
+          <input className={`${input} bg-amber-50`} placeholder="Barcode (scan se) - khaali bhi chhor sakte ho" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
         </div>
         <div className="grid grid-cols-5 gap-3 mt-3">
           <input className={`${input} bg-emerald-50`} placeholder="Sale Price *" type="number" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
