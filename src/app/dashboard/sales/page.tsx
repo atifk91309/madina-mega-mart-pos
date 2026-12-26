@@ -128,17 +128,17 @@ function SalesPageInner() {
   useEffect(() => { void loadRecent(period); }, [period]);
 
   async function searchProducts(q: string) {
-    q = cleanScan(q);
-    setSearch(q);
+    setSearch(q); // ✅ Box me space rehne do, trim mat karo
     setVisibleCount(PAGE_SIZE);
-    const all = await searchProductsFast(q, 200);
-    if (normalizeBarcode(q)) {
+    const cleaned = cleanScan(q);
+    const all = await searchProductsFast(cleaned, 200);
+    if (normalizeBarcode(cleaned)) {
       const barcodeFirst = [...all].sort((a, b) => {
-        const aMatch = barcodesMatch(a.barcode || "", q) ? 0 : 1;
-        const bMatch = barcodesMatch(b.barcode || "", q) ? 0 : 1;
+        const aMatch = barcodesMatch(a.barcode || "", cleaned) ? 0 : 1;
+        const bMatch = barcodesMatch(b.barcode || "", cleaned) ? 0 : 1;
         return aMatch - bMatch;
       });
-       setProducts(barcodeFirst);
+      setProducts(barcodeFirst);
       return;
     }
     setProducts(all);

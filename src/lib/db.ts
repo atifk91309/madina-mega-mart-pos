@@ -207,11 +207,17 @@ export async function searchProductsFast(q: string, limit = 100): Promise<Produc
   if (!term) {
     return db.select<Product[]>("SELECT * FROM products ORDER BY id DESC LIMIT $1", [limit]);
   }
-  const code = normalizeBarcode(term);
-  const exact = await db.select<Product[]>("SELECT * FROM products WHERE REPLACE(UPPER(barcode), '-', '') = $1 LIMIT 1", [code]);
-  if (exact.length > 0) return exact;
 
-  if (/^[0-9A-Z-]+$/.test(code)) {
+  // ✅ Barcode sirf tab, jab space na ho aur number ho
+  const code = normalizeBarcode(term);
+  const looksBarcode = !/\s/.test(term) && (/\d/.test(code) || code.startsWith("MAD"));
+  if (looksBarcode) {
+    const exact = await db.select<Product[]>(
+      "SELECT * FROM products WHERE REPLACE(UPPER(barcode), '-', '') = $1 LIMIT 1",
+      [code]
+    );
+    if (exact.length > 0) return exact;
+
     const prefix = await db.select<Product[]>(
       "SELECT * FROM products WHERE REPLACE(UPPER(barcode), '-', '') LIKE $1 ESCAPE '\\' LIMIT $2",
       [`${escapeLike(code)}%`, limit]
@@ -219,10 +225,17 @@ export async function searchProductsFast(q: string, limit = 100): Promise<Produc
     if (prefix.length > 0) return prefix;
   }
 
-  const like = `%${escapeLike(term)}%`;
+  // ✅ Naam: har lafz alag dhoondo, order ki qaid nahi
+  // "young may" / "may young" / "young 200" sab chalega
+  const words = term.split(/\s+/).filter(Boolean);
+  const where = words
+    .map((_, i) => `(name LIKE $${i + 1} ESCAPE '\\' OR category LIKE $${i + 1} ESCAPE '\\' OR company LIKE $${i + 1} ESCAPE '\\')`)
+    .join(" AND ");
+  const params = words.map((w) => `%${escapeLike(w)}%`);
+
   return db.select<Product[]>(
-    "SELECT * FROM products WHERE name LIKE $1 ESCAPE '\\' OR category LIKE $2 ESCAPE '\\' ORDER BY name LIMIT $3",
-    [like, like, limit]
+    `SELECT * FROM products WHERE ${where} ORDER BY name LIMIT $${words.length + 1}`,
+    [...params, limit]
   );
 }
 
