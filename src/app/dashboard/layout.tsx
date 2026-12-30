@@ -49,12 +49,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
   const linkCls = (href: string) =>
     `flex items-center gap-3 px-4 py-2.5 rounded-xl font-bold text-sm transition ${
-      isActive(href) ? "bg-white text-slate-900" : "text-slate-300 hover:bg-white/10 hover:text-white"
+      isActive(href) ? "bg-purple-600 text-white" : "text-slate-700 hover:bg-purple-50 hover:text-purple-700"
     }`;
 
   // 🔒 Checking ho rahi hai to kuch mat dikhao
   if (checking) {
-    return <div className="min-h-screen flex items-center justify-center">Loading Madina Mart...</div>;
+        return <div className="min-h-screen flex items-center justify-center bg-[#dff3fd] font-bold">Loading Madina Mart...</div>;
   }
 
   // 🔒 License nahi hai to Sidebar bhi mat dikhao, sirf License Screen
@@ -65,10 +65,10 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-slate-100">
       {!isCleanPOS && (
-        <aside className="w-60 shrink-0 bg-slate-900 text-white p-4 flex flex-col sticky top-0 h-screen">
+        <aside className="w-60 shrink-0 bg-[#4dbefb] text-slate-900 border-r border-sky-300 p-4 flex flex-col sticky top-0 h-screen">
           <div className="px-2 pb-4 border-b border-white/10">
             <p className="font-black text-lg leading-tight">🛒 Madina Mart</p>
-            <p className="text-[11px] text-slate-400">Madina Mega Mart • Shewa • Offline</p>
+            <p className="text-[11px] text-slate-600">Madina Mega Mart • Shewa • Offline</p>
           </div>
           <nav className="space-y-1 mt-4">
             {LINKS.map((l) => (
@@ -77,8 +77,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </nav>
-          <div className="mt-auto pt-4 border-t border-white/10">
-            <p className="text-[11px] text-slate-400 px-2">Madina Mega Mart Shewa<br />Ghulam Khel Chowk</p>
+          <div className="mt-auto pt-4 border-t border-slate-300">
+            <p className="text-[11px] text-slate-500 px-2">Madina Mega Mart Shewa<br />Ghulam Khel Chowk</p>
           </div>
         </aside>
       )}

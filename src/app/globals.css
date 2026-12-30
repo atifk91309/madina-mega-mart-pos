@@ -3,3 +3,28 @@
 @media print {
   .no-print { display: none !important; }
 }
+
+/* Layout background halka neela */
+html,
+body,
+main {
+  background-color: #dff3fd !important;
+}
+
+/* Kaale button aur badge halke neele */
+button.bg-slate-900,
+a.bg-slate-900,
+button.bg-black,
+a.bg-black,
+span.bg-slate-900,
+span.bg-black {
+  background-color: #0ea5e9 !important;
+  color: #fff !important;
+}
+button.bg-slate-900:hover,
+a.bg-slate-900:hover,
+button.bg-black:hover,
+a.bg-black:hover,
+button.hover\:bg-black:hover {
+  background-color: #38bdf8 !important;
+}

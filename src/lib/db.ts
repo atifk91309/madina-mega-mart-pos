@@ -110,7 +110,7 @@ async function initDb(): Promise<Database> {
   await db.execute(`CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT, price REAL, cost REAL, barcode TEXT, stock INTEGER,
-    category TEXT DEFAULT 'General', company TEXT DEFAULT ''
+    category TEXT DEFAULT 'GENERAL', company TEXT DEFAULT ''
   )`);
   await db.execute(`CREATE TABLE IF NOT EXISTS customers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,6 +131,15 @@ async function initDb(): Promise<Database> {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     customer_id INTEGER, amount REAL, note TEXT,
     type TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  await db.execute(`CREATE TABLE IF NOT EXISTS held_bills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    data TEXT,
+    total REAL DEFAULT 0,
+    item_count INTEGER DEFAULT 0,
+    customer_name TEXT DEFAULT '',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`);
 
   async function addColumnIfMissing(table: string, column: string, def: string) {
@@ -155,7 +164,7 @@ async function initDb(): Promise<Database> {
   await addColumnIfMissing("khata", "created_at", "TEXT DEFAULT CURRENT_TIMESTAMP");
   await addColumnIfMissing("khata", "note", "TEXT DEFAULT ''");
   await addColumnIfMissing("khata", "type", "TEXT DEFAULT 'udhar'");
-  await addColumnIfMissing("products", "category", "TEXT DEFAULT 'General'");
+  await addColumnIfMissing("products", "category", "TEXT DEFAULT 'GENERAL'");
   await addColumnIfMissing("products", "company", "TEXT DEFAULT ''");
   await addColumnIfMissing("sale_items", "product_id", "INTEGER");
   await addColumnIfMissing("sale_items", "cost", "REAL DEFAULT 0");
@@ -189,7 +198,7 @@ export async function bulkImportProducts(
            ON CONFLICT(barcode) WHERE barcode IS NOT NULL AND barcode != '' DO UPDATE SET
              name=excluded.name, price=excluded.price, cost=excluded.cost,
              stock=excluded.stock, category=excluded.category, company=excluded.company`,
-          [r.name.trim(), r.price || 0, r.cost || 0, code, Math.max(0, r.stock || 0), r.category || "General", r.company || ""]
+          [r.name.trim(), r.price || 0, r.cost || 0, code, Math.max(0, r.stock || 0), r.category || "GENERAL", r.company || ""]
         );
       }
 
@@ -316,6 +325,24 @@ export async function getDashboardStats() {
   };
 }
 
+export async function getTodayCategorySales() {
+  const db = await getDb();
+  return db.select<{ category: string; amount: number; qty: number }[]>(
+    `SELECT
+       CASE WHEN lower(trim(COALESCE(p.category, ''))) = 'general' THEN 'GENERAL'
+            WHEN trim(COALESCE(p.category, '')) = '' THEN 'GENERAL'
+            ELSE trim(p.category) END as category,
+       COALESCE(SUM(si.qty * si.price), 0) as amount,
+       COALESCE(SUM(si.qty), 0) as qty
+     FROM sale_items si
+     JOIN sales s ON s.id = si.sale_id
+     LEFT JOIN products p ON p.id = si.product_id
+     WHERE date(s.created_at) = date('now','localtime')
+     GROUP BY lower(category)
+     ORDER BY amount DESC`
+  );
+}
+
 export async function getOrCreateCustomer(name: string, phone = ""): Promise<number> {
   return withWrite(async () => {
     const db = await getDb();
@@ -333,7 +360,7 @@ export async function getAllCategories(): Promise<string[]> {
     "SELECT DISTINCT category FROM products WHERE category IS NOT NULL AND category != '' ORDER BY category"
   );
   const fromDb = rows.map(r => r.category);
-  const defaults = ["General", "Mobile Accessories", "Manyari", "Cosmetics", "Other"];
+  const defaults = ["GENERAL", "Mobile Accessories", "Manyari", "Cosmetics", "Other"];
   return [...new Set([...defaults, ...fromDb])];
 }
 
@@ -479,12 +506,12 @@ export async function restoreBackup(data: BackupData): Promise<{ pCount: number;
           if (existing.length > 0) {
             await db.execute(
               "UPDATE products SET name=$1, price=$2, cost=$3, barcode=$4, stock=$5, category=$6, company=$7 WHERE id=$8",
-              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, safeStock, String(p.category || "General"), String(p.company || ""), existing[0].id]
+              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, safeStock, String(p.category || "GENERAL"), String(p.company || ""), existing[0].id]
             );
           } else {
             await db.execute(
               "INSERT INTO products (name, price, cost, barcode, stock, category, company) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, safeStock, String(p.category || "General"), String(p.company || "")]
+              [name, Number(p.price ?? 0), Number(p.cost ?? 0), barcode, safeStock, String(p.category || "GENERAL"), String(p.company || "")]
             );
           }
           pCount++;
@@ -553,5 +580,66 @@ export async function restoreBackup(data: BackupData): Promise<{ pCount: number;
 
       throw e;
     }
+  });
+}
+
+// ---------- Held Bills - Permanent ----------
+export interface HeldBillRow {
+  id: number; data: string; total: number;
+  item_count: number; customer_name: string; created_at: string;
+}
+
+export async function saveHeldBill(data: string, total: number, itemCount: number, customerName: string): Promise<void> {
+  return withWrite(async () => {
+    const db = await getDb();
+    await db.execute(
+      "INSERT INTO held_bills (data, total, item_count, customer_name, created_at) VALUES ($1,$2,$3,$4,$5)",
+      [data, total, itemCount, customerName, nowLocal()]
+    );
+  });
+}
+
+export async function getHeldBills(): Promise<HeldBillRow[]> {
+  const db = await getDb();
+  return db.select<HeldBillRow[]>("SELECT * FROM held_bills ORDER BY id ASC");
+}
+
+export async function deleteHeldBill(id: number): Promise<void> {
+  return withWrite(async () => {
+    const db = await getDb();
+    await db.execute("DELETE FROM held_bills WHERE id=$1", [id]);
+  });
+}
+
+// ---------- Pura Bill Return ----------
+export async function returnFullBill(saleId: number): Promise<number> {
+  return withWrite(async () => {
+    const db = await getDb();
+    const sales = await db.select<Sale[]>("SELECT * FROM sales WHERE id=$1", [saleId]);
+    if (!sales.length) throw new Error("Bill nahi mila");
+    const sale = sales[0];
+    if (sale.total <= 0) throw new Error("Ye bill pehle hi return ho chuka hai");
+    const items = await db.select<SaleItem[]>("SELECT * FROM sale_items WHERE sale_id=$1", [saleId]);
+    if (!items.length) throw new Error("Is bill me koi item nahi");
+
+    for (const it of items) {
+      if (it.product_id) {
+        await db.execute("UPDATE products SET stock = stock + $1 WHERE id=$2", [it.qty, it.product_id]);
+      } else {
+        await db.execute("UPDATE products SET stock = stock + $1 WHERE name=$2", [it.qty, it.product_name]);
+      }
+    }
+
+    if (sale.type === "udhar" && sale.customer_id) {
+      await db.execute("UPDATE customers SET total_udhar = MAX(0, total_udhar - $1) WHERE id=$2", [sale.total, sale.customer_id]);
+      await db.execute(
+        "INSERT INTO khata (customer_id, amount, note, type, created_at) VALUES ($1,$2,$3,'paid',$4)",
+        [sale.customer_id, sale.total, `Full Return Bill #${saleId}`, nowLocal()]
+      );
+    }
+
+    await db.execute("DELETE FROM sale_items WHERE sale_id=$1", [saleId]);
+    await db.execute("UPDATE sales SET total=0, profit=0, change_amt=0 WHERE id=$1", [saleId]);
+    return sale.total;
   });
 }

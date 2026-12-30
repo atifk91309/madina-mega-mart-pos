@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getDb, bulkImportProducts, getAllCategories, saveProduct, deleteProduct, type Product } from "@/lib/db";
 
-const DEFAULT_CATEGORIES = ["General", "Mobile Accessories", "Manyari", "Cosmetics", "Other"];
+const DEFAULT_CATEGORIES = ["GENERAL", "Mobile Accessories", "Manyari", "Cosmetics", "Other"];
 
 type ImportRow = { name: string; price: number; cost: number; barcode: string; stock: number; category: string; company: string };
 type JsonProduct = Record<string, unknown>;
@@ -45,13 +45,16 @@ export default function ProductsPage() {
   const [search, setSearch] = useState("");
   const [allCategories, setAllCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [catFilter, setCatFilter] = useState<string>("All");
+  const [outOnly, setOutOnly] = useState(false);
   const [page, setPage] = useState(0);
-  const [form, setForm] = useState({ name: "", price: "", cost: "", barcode: "", stock: "", category: "General", company: "" });
+  const [form, setForm] = useState({ name: "", price: "", cost: "", barcode: "", stock: "", category: "GENERAL", company: "" });
   const [editId, setEditId] = useState<number | null>(null);
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState("");
   const [barcodeNotice, setBarcodeNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [addStock, setAddStock] = useState("");
+  const fieldRefs = useRef<(HTMLInputElement | null)[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const jsonRef = useRef<HTMLInputElement>(null);
   const PAGE_SIZE = 50;
@@ -70,14 +73,18 @@ export default function ProductsPage() {
     } catch { /* ignore */ }
   }, []);
 
-  async function loadCategories() {
+    async function loadCategories() {
     try {
+      const db = await getDb();
+      await db.execute("UPDATE products SET category = 'GENERAL' WHERE lower(trim(category)) = 'general'");
+      await db.execute("UPDATE products SET category = 'Chips' WHERE lower(trim(category)) = 'chips'");
+      await db.execute("UPDATE products SET category = trim(category) WHERE category != trim(category)");
       const cats = await getAllCategories();
       setAllCategories(cats);
     } catch { /* ignore */ }
   }
 
-  async function load(p = page, q = search, cat = catFilter) {
+  async function load(p = page, q = search, cat = catFilter, out = outOnly) {
     const db = await getDb();
     const offset = p * PAGE_SIZE;
     let where = "WHERE 1=1";
@@ -94,6 +101,9 @@ export default function ProductsPage() {
       where += ` AND category = $${params.length + 1}`;
       params.push(cat);
     }
+    if (out) {
+      where += " AND stock <= 0";
+    }
     setList(await db.select<Product[]>(`SELECT * FROM products ${where} ORDER BY id DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`, params));
     const c = await db.select<{ c: number }[]>(`SELECT COUNT(*) as c FROM products ${where}`, params);
     setTotalCount(c[0]?.c ?? 0);
@@ -102,15 +112,37 @@ export default function ProductsPage() {
     setStockSellValue(v[0]?.s ?? 0);
   }
   // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
-  useEffect(() => { void loadCategories(); void load(page, search, catFilter); }, [page, catFilter]);
-  async function onSearch(q: string) { setSearch(q); setPage(0); void load(0, q, catFilter); }
-  function onCat(c: string) { setCatFilter(c); setPage(0); void load(0, search, c); }
+  useEffect(() => { void loadCategories(); void load(page, search, catFilter, outOnly); }, [page, catFilter, outOnly]);
+  async function onSearch(q: string) { setSearch(q); setPage(0); void load(0, q, catFilter, outOnly); }
+  function onCat(c: string) { setCatFilter(c); setPage(0); void load(0, search, c, outOnly); }
   function clearSearch() { void onSearch(""); }
+  function formKey(e: React.KeyboardEvent<HTMLInputElement>, idx: number) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const next = e.shiftKey ? idx - 1 : idx + 1;
+    if (next > (editId ? 7 : 6)) { void save(); return; }
+    if (next < 0) return;
+    fieldRefs.current[next]?.focus();
+    fieldRefs.current[next]?.select();
+  }
+
+    useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        const box = document.getElementById("product-search") as HTMLInputElement | null;
+        box?.focus(); box?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   async function save() {
     if (saving) return;
     if (!form.name || !form.price) return alert("Name & Price required");
-    const cleanCat = form.category.trim() || "General";
+    const rawCat = form.category.trim() || "GENERAL";
+    const cleanCat = allCategories.find((c) => c.toLowerCase() === rawCat.toLowerCase()) || rawCat;
     const cleanBarcode = normalizeBarcode(form.barcode.trim());
     if (cleanBarcode) {
       const db = await getDb();
@@ -131,15 +163,16 @@ export default function ProductsPage() {
         price: Number(form.price),
         cost: Number(form.cost || 0),
         barcode: cleanBarcode,
-        stock: Number(form.stock || 0),
+        stock: Number(form.stock || 0) + Number(addStock || 0),
         category: cleanCat,
         company: form.company,
       });
-      setForm({ name: "", price: "", cost: "", barcode: "", stock: "", category: "General", company: "" }); setEditId(null); setBarcodeNotice("");
+            setForm({ name: "", price: "", cost: "", barcode: "", stock: "", category: "GENERAL", company: "" }); setEditId(null); setBarcodeNotice(""); setAddStock("");
+      setTimeout(() => fieldRefs.current[0]?.focus(), 0);
       void load(); void loadCategories();
     } finally { setSaving(false); }
   }
-  function edit(p: Product) { setEditId(p.id); setBarcodeNotice(""); setForm({ name: p.name, price: String(p.price), cost: String(p.cost), barcode: p.barcode, stock: String(p.stock), category: p.category || "General", company: p.company || "" }); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function edit(p: Product) { setEditId(p.id); setAddStock(""); setBarcodeNotice(""); setBarcodeNotice(""); setForm({ name: p.name, price: String(p.price), cost: String(p.cost), barcode: p.barcode, stock: String(p.stock), category: p.category || "GENERAL", company: p.company || "" }); window.scrollTo({ top: 0, behavior: "smooth" }); }
 
   async function del(id: number, name: string) {
     const db = await getDb();
@@ -156,7 +189,7 @@ export default function ProductsPage() {
   }
 
   function downloadTemplate() {
-    const csv = "name,price,cost,barcode,stock,category,company\nLAYS CHIPS,200,180,8901234567890,100,General,Lays\nPEPSI 500ML,120,100,8901234567891,50,General,Pepsi\n";
+    const csv = "name,price,cost,barcode,stock,category,company\nLAYS CHIPS,200,180,8901234567890,100,GENERAL,Lays\nPEPSI 500ML,120,100,8901234567891,50,GENERAL,Pepsi\n";
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url; a.download = "products-template.csv"; a.click();
@@ -164,8 +197,8 @@ export default function ProductsPage() {
   }
   function downloadJsonTemplate() {
     const json = JSON.stringify([
-      { name: "LAYS CHIPS", price: 200, cost: 180, barcode: "8901234567890", stock: 100, category: "General", company: "Lays" },
-      { name: "PEPSI 500ML", price: 120, cost: 100, barcode: "8901234567891", stock: 50, category: "General", company: "Pepsi" }
+      { name: "LAYS CHIPS", price: 200, cost: 180, barcode: "8901234567890", stock: 100, category: "GENERAL", company: "Lays" },
+      { name: "PEPSI 500ML", price: 120, cost: 100, barcode: "8901234567891", stock: 50, category: "GENERAL", company: "Pepsi" }
     ], null, 2);
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -185,7 +218,7 @@ export default function ProductsPage() {
       cols.push(cur);
       const name = (cols[idx("name")] || "").trim();
       if (!name) continue;
-      rows.push({ name, price: Number((cols[idx("price")] || "0").trim()) || 0, cost: Number((cols[idx("cost")] || "0").trim()) || 0, barcode: (cols[idx("barcode")] || "").trim(), stock: Number((cols[idx("stock")] || "0").trim()) || 0, category: (cols[idx("category")] || "General").trim() || "General", company: (cols[idx("company")] || "").trim() });
+      rows.push({ name, price: Number((cols[idx("price")] || "0").trim()) || 0, cost: Number((cols[idx("cost")] || "0").trim()) || 0, barcode: (cols[idx("barcode")] || "").trim(), stock: Number((cols[idx("stock")] || "0").trim()) || 0, category: (cols[idx("category")] || "GENERAL").trim() || "GENERAL", company: (cols[idx("company")] || "").trim() });
     }
     return rows;
   }
@@ -209,7 +242,7 @@ export default function ProductsPage() {
         cost: toNum(pick(r, "cost", "cost_price", "costPrice", "purchase_price")),
         barcode: toStr(pick(r, "barcode", "bar_code", "Barcode", "sku", "code")).trim(),
         stock: toNum(pick(r, "stock", "qty", "quantity", "Stock")),
-        category: toStr(pick(r, "category", "Category", "cat")) || "General",
+        category: toStr(pick(r, "category", "Category", "cat")) || "GENERAL",
         company: toStr(pick(r, "company", "Company", "brand", "Brand")),
       };
     }).filter((r) => r.name);
@@ -253,11 +286,13 @@ export default function ProductsPage() {
   return (
     <div className="p-7">
       <div className="flex justify-between items-end gap-4">
-        <div><h2 className="text-3xl font-black tracking-tight">Products</h2><p className="text-slate-500 mt-1">{totalCount.toLocaleString()} products • Stock Value (Buy) Rs {stockValue.toLocaleString()} • Sell Rs {stockSellValue.toLocaleString()} • Page {page + 1} / {totalPages} {catFilter !== "All" ? `• ${catFilter}` : ""}</p></div>
+        <div><h2 className="text-3xl font-black tracking-tight">Products</h2><p className="text-slate-500 mt-1">{totalCount.toLocaleString()} products • Stock Value (Buy) Rs {stockValue.toLocaleString()} • Sell Rs {stockSellValue.toLocaleString()} • Page {page + 1} / {totalPages} {catFilter !== "All" ? `• ${catFilter}` : ""} {outOnly ? "• Out of Stock" : ""}</p></div>
         <div className="relative w-80 shrink-0">
           <input
             className="bg-white border px-4 py-3 pr-10 rounded-xl w-full outline-none focus:ring-2 focus:ring-emerald-500"
             placeholder="🔍 Search product / barcode..."
+            id="product-search"
+            onKeyDown={(e) => { if (e.key === "Escape") { clearSearch(); fieldRefs.current[0]?.focus(); } }}
             value={search}
             onChange={(e) => void onSearch(e.target.value)}
           />
@@ -274,6 +309,7 @@ export default function ProductsPage() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1 mt-4">
+        <button onClick={() => { setOutOnly(!outOnly); setPage(0); }} className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap ${outOnly ? "bg-red-600 text-white" : "bg-red-50 border border-red-200 text-red-600 hover:bg-red-100"}`}>⛔ Out of Stock</button>
         {filterList.map((c) => (
           <button key={c} onClick={() => onCat(c)} className={catPill(catFilter === c)}>{c}</button>
         ))}
@@ -299,31 +335,35 @@ export default function ProductsPage() {
         </div>
         {barcodeNotice && <p className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-xl text-sm font-bold mb-3">{barcodeNotice}</p>}
         <div className="grid grid-cols-5 gap-3">
-          <input className={`${input} col-span-2`} placeholder="Product Name * e.g Shan Masala" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <input className={input} list="madina-categories" placeholder="Category - Type karo e.g. Kiryana" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
+          <input className={`${input} col-span-2`} placeholder="Product Name * e.g Shan Masala" value={form.name} ref={(el) => { fieldRefs.current[0] = el; }} onKeyDown={(e) => formKey(e, 0)} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input className={input} list="madina-categories" placeholder="Category - Type karo e.g. Kiryana" ref={(el) => { fieldRefs.current[1] = el; }} onKeyDown={(e) => formKey(e, 1)} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
           <datalist id="madina-categories">
             {allCategories.map((c) => (<option key={c} value={c} />))}
           </datalist>
-          <input className={input} placeholder="Company (optional)" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
-          <input className={`${input} bg-amber-50`} placeholder="Barcode (scan se) - khaali bhi chhor sakte ho" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
+          <input className={input} placeholder="Company (optional)" ref={(el) => { fieldRefs.current[2] = el; }} onKeyDown={(e) => formKey(e, 2)} value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
+          <input className={`${input} bg-amber-50`} placeholder="Barcode (scan se) - khaali bhi chhor sakte ho" ref={(el) => { fieldRefs.current[3] = el; }} onKeyDown={(e) => formKey(e, 3)} value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
         </div>
         <div className="grid grid-cols-5 gap-3 mt-3">
-          <input className={`${input} bg-emerald-50`} placeholder="Sale Price *" type="number" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
-          <input className={input} placeholder="Cost Price" type="number" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
-          <input className={input} placeholder="Stock" type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
-          <div className="col-span-2 flex items-center text-xs font-bold text-slate-500">
+          <input className={`${input} bg-emerald-50`} placeholder="Sale Price *" ref={(el) => { fieldRefs.current[4] = el; }} onKeyDown={(e) => formKey(e, 4)} type="number" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+          <input className={input} placeholder="Cost Price" type="number" ref={(el) => { fieldRefs.current[5] = el; }} onKeyDown={(e) => formKey(e, 5)} value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+          <input className={input} placeholder="Stock" ref={(el) => { fieldRefs.current[6] = el; }} onKeyDown={(e) => formKey(e, 6)} type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+          {editId && (
+            <input className={`${input} bg-blue-50 border-blue-300 font-black`} placeholder="+ New Stock" type="number" ref={(el) => { fieldRefs.current[7] = el; }} onKeyDown={(e) => formKey(e, 7)} value={addStock} onChange={(e) => setAddStock(e.target.value)} />
+          )}
+          <div className="col-span-1 flex items-center text-xs font-bold text-slate-500">
+            {editId && Number(addStock || 0) !== 0 ? <span className="text-blue-600">Stock {Number(form.stock || 0)} + {Number(addStock || 0)} = {Number(form.stock || 0) + Number(addStock || 0)}</span> : null}
             {form.price && form.cost && Number(form.price) < Number(form.cost) ? <span className="text-red-500">⚠️ Sell &lt; Buy — Loss hoga!</span> : form.price && form.cost ? <span className="text-emerald-600">Profit Rs {fmt(Number(form.price) - Number(form.cost))}</span> : "Profit auto dikhega"}
           </div>
         </div>
-        <div className="flex gap-2 mt-3"><button onClick={() => void save()} disabled={saving} className="bg-emerald-600 text-white px-8 py-3 rounded-xl font-bold disabled:opacity-50">{saving ? "Saving..." : editId ? "Update Product" : "+ Add Product"}</button>{editId && <button onClick={() => { setEditId(null); setBarcodeNotice(""); setForm({ name: "", price: "", cost: "", barcode: "", stock: "", category: "General", company: "" }); }} className="bg-slate-100 px-6 py-3 rounded-xl font-bold">Cancel</button>}</div>
+        <div className="flex gap-2 mt-3"><button onClick={() => void save()} disabled={saving} className="bg-emerald-600 text-white px-8 py-3 rounded-xl font-bold disabled:opacity-50">{saving ? "Saving..." : editId ? "Update Product" : "+ Add Product"}</button>{editId && <button onClick={() => { setEditId(null); setAddStock(""); setBarcodeNotice(""); setForm({ name: "", price: "", cost: "", barcode: "", stock: "", category: "GENERAL", company: "" }); }} className="bg-slate-100 px-6 py-3 rounded-xl font-bold">Cancel</button>}</div>
       </div>
 
       <div className="bg-white rounded-2xl border mt-4 overflow-hidden">
         <table className="w-full text-sm"><thead><tr className="bg-slate-50 text-left text-slate-500"><th className="px-5 py-3 font-bold">Product</th><th className="px-3 py-3 font-bold">Category</th><th className="px-3 py-3 font-bold">Barcode</th><th className="px-3 py-3 font-bold">Price</th><th className="px-3 py-3 font-bold">Cost</th><th className="px-3 py-3 font-bold">Profit</th><th className="px-3 py-3 font-bold">Stock</th><th className="px-3 py-3 font-bold">Total Buy</th><th className="px-3 py-3 font-bold text-right">Action</th></tr></thead>
           <tbody>{list.map((p) => (
-            <tr key={p.id} className="border-t hover:bg-slate-50"><td className="px-5 py-3 font-bold">{p.name}<p className="text-[11px] text-slate-400 font-normal">{p.company || ""}</p></td><td className="px-3 py-3"><span className={`px-2 py-1 rounded-full text-[11px] font-bold ${p.category === "Cosmetics" ? "bg-pink-100 text-pink-700" : p.category === "Manyari" ? "bg-purple-100 text-purple-700" : p.category === "Mobile Accessories" ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{p.category || "General"}</span></td><td className="px-3 py-3 text-slate-500 font-mono text-xs">{p.barcode || "—"}</td><td className="px-3 py-3 font-bold text-emerald-600">Rs {fmt(p.price)}</td><td className="px-3 py-3">Rs {fmt(p.cost)}</td><td className="px-3 py-3 text-blue-600 font-bold">Rs {fmt(p.price - p.cost)}</td><td className="px-3 py-3"><span className={`px-2.5 py-1 rounded-full text-xs font-bold ${p.stock <= 0 ? "bg-red-100 text-red-700" : p.stock <= 5 ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>{p.stock <= 0 ? "Out of Stock" : `${p.stock} in stock`}</span></td><td className="px-3 py-3 font-bold text-slate-700">Rs {fmt(p.cost * Math.max(0, p.stock))}</td><td className="px-3 py-3 text-right"><button onClick={() => edit(p)} className="bg-blue-50 text-blue-700 px-3 py-1.5 rounded-lg font-bold mr-2">Edit</button><button onClick={() => void del(p.id, p.name)} className="bg-red-50 text-red-600 px-3 py-1.5 rounded-lg font-bold">Delete</button></td></tr>
+            <tr key={p.id} className="border-t hover:bg-slate-50"><td className="px-5 py-3 font-bold">{p.name}<p className="text-[11px] text-slate-400 font-normal">{p.company || ""}</p></td><td className="px-3 py-3"><span className={`px-2 py-1 rounded-full text-[11px] font-bold ${p.category === "Cosmetics" ? "bg-pink-100 text-pink-700" : p.category === "Manyari" ? "bg-purple-100 text-purple-700" : p.category === "Mobile Accessories" ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{p.category || "GENERAL"}</span></td><td className="px-3 py-3 text-slate-500 font-mono text-xs">{p.barcode || "—"}</td><td className="px-3 py-3 font-bold text-emerald-600">Rs {fmt(p.price)}</td><td className="px-3 py-3">Rs {fmt(p.cost)}</td><td className="px-3 py-3 text-blue-600 font-bold">Rs {fmt(p.price - p.cost)}</td><td className="px-3 py-3"><span className={`px-2.5 py-1 rounded-full text-xs font-bold ${p.stock <= 0 ? "bg-red-100 text-red-700" : p.stock <= 5 ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>{p.stock <= 0 ? "Out of Stock" : `${p.stock} in stock`}</span></td><td className="px-3 py-3 font-bold text-slate-700">Rs {fmt(p.cost * Math.max(0, p.stock))}</td><td className="px-3 py-3 text-right"><button onClick={() => edit(p)} className="bg-blue-50 text-blue-700 px-3 py-1.5 rounded-lg font-bold mr-2">Edit</button><button onClick={() => void del(p.id, p.name)} className="bg-red-50 text-red-600 px-3 py-1.5 rounded-lg font-bold">Delete</button></td></tr>
           ))}</tbody></table>
-        {list.length === 0 && <p className="p-8 text-center text-slate-400">No products found — {catFilter !== "All" ? `Is category (${catFilter}) me koi product nahi` : "Add karo ya Import karo"}</p>}
+        {list.length === 0 && <p className="p-8 text-center text-slate-400">No products found — {outOnly ? "Koi product Out of Stock nahi ✅" : catFilter !== "All" ? `Is category (${catFilter}) me koi product nahi` : "Add karo ya Import karo"}</p>}
         <div className="flex justify-between items-center p-4 border-t">
           <button disabled={page === 0} onClick={() => setPage((p) => p - 1)} className="bg-slate-100 px-4 py-2 rounded-lg font-bold disabled:opacity-40">← Previous</button>
           <span className="font-bold text-sm">Page {page + 1} / {totalPages} • Showing {list.length} of {totalCount.toLocaleString()}</span>

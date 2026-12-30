@@ -1,22 +1,19 @@
 "use client";
 import { useEffect, useState } from "react";
-import { getDb, checkpointDb, restoreBackup, type Product, type Customer, type Sale } from "@/lib/db";
+import { getDb, checkpointDb, restoreBackup, getTodayCategorySales } from "@/lib/db";
 import { invoke } from "@tauri-apps/api/core";
 import Link from "next/link";
 
 type Stats = { products: number; stockValue: number; stockSellValue: number; todaySale: number; todayProfit: number; monthSale: number; monthProfit: number; yearSale: number; yearProfit: number; lowStock: number; udhar: number; todayBills: number; monthBills: number; yearBills: number };
-type ItemRow = { sale_id: number; product_name: string; qty: number; price: number };
-type RecentSale = Sale & { items: ItemRow[]; customerName: string };
-type TopItem = { name: string; qty: number; total: number };
-type Period = "today" | "weekly" | "monthly" | "all";
+type CatSale = { category: string; amount: number; qty: number };
+
+const CAT_COLORS = ["#7c3aed", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1", "#14b8a6", "#eab308", "#d946ef", "#3b82f6", "#22c55e", "#a855f7", "#fb7185", "#2dd4bf", "#facc15", "#94a3b8"];
 
 export default function Dashboard() {
   const [s, setS] = useState<Stats>({ products: 0, stockValue: 0, stockSellValue: 0, todaySale: 0, todayProfit: 0, monthSale: 0, monthProfit: 0, yearSale: 0, yearProfit: 0, lowStock: 0, udhar: 0, todayBills: 0, monthBills: 0, yearBills: 0 });
-  const [low, setLow] = useState<Product[]>([]);
-  const [recent, setRecent] = useState<RecentSale[]>([]);
-  const [top, setTop] = useState<TopItem[]>([]);
-  const [topPeriod, setTopPeriod] = useState<Period>("monthly");
-  const [expandedSale, setExpandedSale] = useState<number | null>(null);
+  const [catSales, setCatSales] = useState<CatSale[]>([]);
+  const [hoverCat, setHoverCat] = useState<number | null>(null);
+  const [tip, setTip] = useState({ x: 0, y: 0 });
   const [backupMsg, setBackupMsg] = useState("");
   const [lastBackup, setLastBackup] = useState("");
   const [backupBusy, setBackupBusy] = useState(false);
@@ -66,39 +63,7 @@ export default function Dashboard() {
       yearBills: row.yearBills,
     });
 
-    setLow(await db.select<Product[]>(
-      "SELECT * FROM products WHERE stock <= 5 ORDER BY stock ASC LIMIT 5"
-    ));
-
-    const customers = await db.select<Customer[]>("SELECT id, name FROM customers");
-    const rows = await db.select<Sale[]>(
-      "SELECT * FROM sales WHERE date(created_at) = date('now','localtime') ORDER BY id DESC LIMIT 10"
-    );
-    const list: RecentSale[] = [];
-    for (const sale of rows) {
-      const items = await db.select<ItemRow[]>(
-        "SELECT * FROM sale_items WHERE sale_id=$1",
-        [sale.id]
-      );
-      list.push({
-        ...sale,
-        items,
-        customerName: sale.customer_id
-          ? customers.find((x) => x.id === sale.customer_id)?.name ?? "Unknown"
-          : "Walk-in",
-      });
-    }
-    setRecent(list);
-  }
-
-  async function loadTop(p: Period) {
-    const db = await getDb();
-    let where = "";
-    if (p === "today") where = "WHERE date(s.created_at) = date('now','localtime')";
-    if (p === "weekly") where = "WHERE date(s.created_at) >= date('now','localtime','-7 days')";
-    if (p === "monthly") where = "WHERE strftime('%Y-%m', s.created_at) = strftime('%Y-%m','now','localtime')";
-    const rows = await db.select<TopItem[]>(`SELECT si.product_name as name, SUM(si.qty) as qty, SUM(si.qty * si.price) as total FROM sale_items si JOIN sales s ON s.id = si.sale_id ${where} GROUP BY si.product_name ORDER BY qty DESC LIMIT 5`);
-    setTop(rows);
+    setCatSales(await getTodayCategorySales());
   }
 
   function markBackupDone(label: string) {
@@ -170,23 +135,17 @@ export default function Dashboard() {
     void load();
   }, []);
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadTop(topPeriod);
-  }, [topPeriod]);
-
-  const card = "bg-white p-5 rounded-2xl border shadow-sm";
+    const card = "p-5 rounded-2xl border shadow-sm";
   const cards = [
-    { label: "Today Sale", value: `Rs ${s.todaySale.toLocaleString()}`, sub: `${s.todayBills} bills today`, icon: "💰", color: "text-emerald-600 bg-emerald-50" },
-    { label: "Today Profit", value: `Rs ${s.todayProfit.toLocaleString()}`, sub: "Profit on today's sales", icon: "📈", color: "text-blue-600 bg-blue-50" },
-    { label: "Month Sale", value: `Rs ${s.monthSale.toLocaleString()}`, sub: `${s.monthBills} bills • Profit Rs ${s.monthProfit.toLocaleString()}`, icon: "📅", color: "text-indigo-600 bg-indigo-50" },
-    { label: "This Year Sale", value: `Rs ${s.yearSale.toLocaleString()}`, sub: `${s.yearBills} bills • Profit Rs ${s.yearProfit.toLocaleString()}`, icon: "🏆", color: "text-violet-600 bg-violet-50" },
-    { label: "Total Udhar", value: `Rs ${s.udhar.toLocaleString()}`, sub: "Pending from customers", icon: "📒", color: "text-red-600 bg-red-50" },
-    { label: "Total Products", value: `${s.products}`, sub: `${s.lowStock} low stock items`, icon: "📦", color: "text-slate-700 bg-slate-100" },
-    { label: "Stock Value (Buy)", value: `Rs ${s.stockValue.toLocaleString()}`, sub: `Sell Rs ${s.stockSellValue.toLocaleString()} • Profit Rs ${(s.stockSellValue - s.stockValue).toLocaleString()}`, icon: "🏪", color: "text-purple-600 bg-purple-50" },
-    { label: "Low Stock Alert", value: `${s.lowStock} items`, sub: "Stock 5 or less", icon: "⚠️", color: "text-amber-600 bg-amber-50" },
+    { label: "Today Sale", value: `Rs ${s.todaySale.toLocaleString()}`, sub: `${s.todayBills} bills today`, icon: "💰", color: "text-emerald-700 bg-emerald-200", bg: "bg-emerald-50 border-emerald-200", valueColor: "text-emerald-800" },
+    { label: "Today Profit", value: `Rs ${s.todayProfit.toLocaleString()}`, sub: "Profit on today's sales", icon: "📈", color: "text-sky-700 bg-sky-200", bg: "bg-sky-50 border-sky-200", valueColor: "text-sky-800" },
+    { label: "Month Sale", value: `Rs ${s.monthSale.toLocaleString()}`, sub: `${s.monthBills} bills • Profit Rs ${s.monthProfit.toLocaleString()}`, icon: "📅", color: "text-indigo-700 bg-indigo-200", bg: "bg-indigo-50 border-indigo-200", valueColor: "text-indigo-800" },
+    { label: "This Year Sale", value: `Rs ${s.yearSale.toLocaleString()}`, sub: `${s.yearBills} bills • Profit Rs ${s.yearProfit.toLocaleString()}`, icon: "🏆", color: "text-violet-700 bg-violet-200", bg: "bg-violet-50 border-violet-200", valueColor: "text-violet-800" },
+    { label: "Total Udhar", value: `Rs ${s.udhar.toLocaleString()}`, sub: "Pending from customers", icon: "📒", color: "text-rose-700 bg-rose-200", bg: "bg-rose-50 border-rose-200", valueColor: "text-rose-800" },
+    { label: "Total Products", value: `${s.products}`, sub: `${s.lowStock} low stock items`, icon: "📦", color: "text-cyan-700 bg-cyan-200", bg: "bg-cyan-50 border-cyan-200", valueColor: "text-cyan-800" },
+    { label: "Stock Value (Buy)", value: `Rs ${s.stockValue.toLocaleString()}`, sub: `Sell Rs ${s.stockSellValue.toLocaleString()} • Profit Rs ${(s.stockSellValue - s.stockValue).toLocaleString()}`, icon: "🏪", color: "text-purple-700 bg-purple-200", bg: "bg-purple-50 border-purple-200", valueColor: "text-purple-800" },
+    { label: "Low Stock Alert", value: `${s.lowStock} items`, sub: "Stock 5 or less", icon: "⚠️", color: "text-amber-700 bg-amber-200", bg: "bg-amber-50 border-amber-200", valueColor: "text-amber-800" },
   ];
-  const pill = (active: boolean) => `px-3 py-1 rounded-full text-xs font-bold ${active ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`;
 
   const yearSaleCost = Math.max(0, s.yearSale - s.yearProfit);
   const saleProfitPct = s.yearSale > 0 ? Math.round((s.yearProfit / s.yearSale) * 100) : 0;
@@ -194,6 +153,35 @@ export default function Dashboard() {
   const stockProfit = Math.max(0, s.stockSellValue - s.stockValue);
   const stockBuyPct = s.stockSellValue > 0 ? Math.round((s.stockValue / s.stockSellValue) * 100) : 0;
   const stockProfitPct = 100 - stockBuyPct;
+
+  // 🍩 Category Donut - Aaj ki sale
+  const catTotal = catSales.reduce((sum, c) => sum + c.amount, 0);
+  let catStart = 0;
+  const catGradient = catTotal > 0
+    ? catSales.map((c, i) => {
+        const pct = (c.amount / catTotal) * 100;
+        const color = CAT_COLORS[i % CAT_COLORS.length] + (hoverCat === null || hoverCat === i ? "" : "40");
+        const part = `${color} ${catStart}% ${catStart + pct}%`;
+        catStart += pct;
+        return part;
+      }).join(", ")
+    : "#e2e8f0 0% 100%";
+
+  function onDonutMove(e: React.MouseEvent<HTMLDivElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dx = e.clientX - rect.left - rect.width / 2;
+    const dy = e.clientY - rect.top - rect.height / 2;
+    const dist = Math.hypot(dx, dy);
+    setTip({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    if (dist < rect.width * 0.30 || dist > rect.width / 2 || catTotal <= 0) { setHoverCat(null); return; }
+    const pct = (((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360) / 3.6;
+    let acc = 0;
+    for (let i = 0; i < catSales.length; i++) {
+      acc += (catSales[i].amount / catTotal) * 100;
+      if (pct <= acc) { setHoverCat(i); return; }
+    }
+    setHoverCat(catSales.length - 1);
+  }
 
   return (
     <div className="p-7">
@@ -203,10 +191,10 @@ export default function Dashboard() {
       </div>
       <div className="grid grid-cols-3 gap-4 mt-6">
         {cards.map((c) => (
-          <div key={c.label} className={card}>
-            <div className="flex justify-between"><p className="text-slate-500 text-sm font-medium">{c.label}</p><span className={`w-9 h-9 rounded-xl flex items-center justify-center ${c.color}`}>{c.icon}</span></div>
-            <p className="text-3xl font-black mt-2 tracking-tight">{c.value}</p>
-            <p className="text-slate-400 text-xs mt-1">{c.sub}</p>
+          <div key={c.label} className={`${card} ${c.bg}`}>
+            <div className="flex justify-between"><p className="text-slate-600 text-sm font-bold">{c.label}</p><span className={`w-9 h-9 rounded-xl flex items-center justify-center ${c.color}`}>{c.icon}</span></div>
+            <p className={`text-3xl font-black mt-2 tracking-tight ${c.valueColor}`}>{c.value}</p>
+            <p className="text-slate-500 text-xs mt-1 font-medium">{c.sub}</p>
           </div>
         ))}
       </div>
@@ -270,45 +258,68 @@ export default function Dashboard() {
         <Link href="/dashboard/products" className="bg-slate-900 hover:bg-slate-800 text-white p-7 rounded-2xl flex items-center gap-4 transition"><span className="text-5xl">📦</span><span><span className="block text-2xl font-black">Manage Products</span><span className="text-slate-400 text-sm">Add • Edit • Stock • Barcode</span></span></Link>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 mt-4">
-        <div className="bg-white rounded-2xl border p-5">
-          <div className="flex justify-between items-center"><h3 className="font-black text-lg">Today Recent Sales</h3><span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full text-[11px] font-bold">{s.todayBills} today</span></div>
-          <div className="space-y-3 mt-3 max-h-105 overflow-y-auto">
-            {recent.map((sale) => (
-              <div key={sale.id} className="border rounded-xl overflow-hidden">
-                <button onClick={() => setExpandedSale(expandedSale === sale.id ? null : sale.id)} className="w-full flex justify-between px-3 py-2 bg-slate-50 text-left">
-                  <div><p className="font-black text-xs">Bill #{sale.id} • {new Date(sale.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p><p className="text-[11px] text-slate-500">Profit {sale.profit ?? 0} • {sale.type === "udhar" ? sale.customerName : "Paid"}</p></div>
-                  <div className="text-right"><p className="font-black text-xs">Rs {sale.total}</p><p className="text-[11px] text-slate-400">{expandedSale === sale.id ? "▲ Hide" : "▼ Items"}</p></div>
-                </button>
-                 {expandedSale === sale.id && (
-                  <div className="px-3 py-2 space-y-0.5">
-                    {sale.items.map((it, idx) => (
-                      <p key={idx} className="text-xs text-slate-600">
-                        • {it.product_name} <b>x{it.qty}</b> — Rs {it.qty * it.price}
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-            {recent.length === 0 && <p className="text-slate-400 py-4 text-sm">Aaj koi sale nahi</p>}
+      <div className="bg-white rounded-2xl border p-6 mt-4">
+        <div className="flex justify-between items-center">
+          <div>
+            <h3 className="font-black text-xl">🍩 Today Category Sales</h3>
+            <p className="text-xs text-slate-400 mt-0.5">Aaj har category ki sale aur % — sab se bari category sab se upar • Donut pe mouse ghumao</p>
           </div>
+          <span className="bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-xs font-bold">{catSales.length} categories</span>
         </div>
 
-        <div className="space-y-4">
-          <div className="bg-white rounded-2xl border p-5">
-            <div className="flex justify-between items-center"><h3 className="font-black text-lg">⚠️ Low Stock — Needs Restock</h3><Link href="/dashboard/products" className="text-xs font-bold bg-slate-100 px-2 py-1 rounded">Manage</Link></div>
-            {low.length === 0 ? <p className="text-slate-400 py-4 text-sm">All products have good stock ✅</p> : low.map((p) => (
-              <div key={p.id} className="flex justify-between py-2.5 border-b last:border-0"><span className="font-medium">{p.name}</span><span className={`font-bold ${p.stock <= 0 ? "text-red-600" : "text-amber-600"}`}>{p.stock <= 0 ? "Out of Stock" : `Only ${p.stock} left`} • Rs {p.price}</span></div>
-            ))}
-            <Link href="/dashboard/products" className="text-emerald-600 font-bold text-sm">View all products →</Link>
-          </div>
-          <div className="bg-white rounded-2xl border p-5">
-            <div className="flex justify-between items-center"><h3 className="font-black text-lg">🏆 Top Selling</h3><div className="flex gap-1"><button onClick={() => setTopPeriod("today")} className={pill(topPeriod === "today")}>Today</button><button onClick={() => setTopPeriod("weekly")} className={pill(topPeriod === "weekly")}>Weekly</button><button onClick={() => setTopPeriod("monthly")} className={pill(topPeriod === "monthly")}>Monthly</button><button onClick={() => setTopPeriod("all")} className={pill(topPeriod === "all")}>All</button></div></div>
-            <div className="space-y-2 mt-3">
-              {top.map((t, i) => (<div key={`${t.name}-${i}`} className="flex justify-between text-sm"><p className="font-bold text-xs">{i + 1}. {t.name} • {t.qty} pcs</p><b className="text-xs">Rs.{t.total.toLocaleString()}</b></div>))}
-              {top.length === 0 && <p className="text-slate-400 text-sm">Is period me koi sale nahi</p>}
+        <div className="flex items-center gap-8 mt-5">
+          <div className="relative shrink-0">
+            <div
+              className="w-72 h-72 rounded-full flex items-center justify-center cursor-pointer transition-all"
+              style={{ background: `conic-gradient(${catGradient})` }}
+              onMouseMove={onDonutMove}
+              onMouseLeave={() => setHoverCat(null)}
+            >
+              <div className="w-44 h-44 bg-white rounded-full flex flex-col items-center justify-center text-center px-3 pointer-events-none">
+                {hoverCat !== null && catSales[hoverCat] ? (
+                  <>
+                    <span className="text-[11px] font-black" style={{ color: CAT_COLORS[hoverCat % CAT_COLORS.length] }}>{catSales[hoverCat].category}</span>
+                    <b className="text-2xl leading-tight">Rs {catSales[hoverCat].amount.toLocaleString()}</b>
+                    <span className="text-[11px] text-slate-400">{catSales[hoverCat].qty} pcs • {((catSales[hoverCat].amount / catTotal) * 100).toFixed(1)}%</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-[11px] text-slate-400 font-bold">TODAY SALE</span>
+                    <b className="text-2xl leading-tight">Rs {catTotal.toLocaleString()}</b>
+                    <span className="text-[11px] text-slate-400">{s.todayBills} bills</span>
+                  </>
+                )}
+              </div>
             </div>
+            {hoverCat !== null && catSales[hoverCat] && (
+              <div
+                className="absolute z-10 bg-slate-900 text-white px-3 py-2 rounded-xl text-xs font-bold pointer-events-none whitespace-nowrap shadow-lg"
+                style={{ left: tip.x + 14, top: tip.y + 14 }}
+              >
+                <span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style={{ background: CAT_COLORS[hoverCat % CAT_COLORS.length] }}></span>
+                {catSales[hoverCat].category} — Rs {catSales[hoverCat].amount.toLocaleString()} • {catSales[hoverCat].qty} pcs • {((catSales[hoverCat].amount / catTotal) * 100).toFixed(1)}%
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0">
+            {catSales.length === 0 ? (
+              <p className="text-slate-400 py-8 text-center">Aaj abhi koi sale nahi hui</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-x-6 gap-y-2 max-h-72 overflow-y-auto pr-1">
+                {catSales.map((c, i) => (
+                  <div key={c.category} onMouseEnter={() => setHoverCat(i)} onMouseLeave={() => setHoverCat(null)} className={`flex items-center gap-2 text-sm border-b border-slate-100 pb-2 px-2 rounded-lg cursor-pointer ${hoverCat === i ? "bg-purple-50" : ""}`}>
+                    <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ background: CAT_COLORS[i % CAT_COLORS.length] }}></span>
+                    <span className="font-bold truncate flex-1">{c.category}</span>
+                    <span className="text-slate-400 text-xs shrink-0">{c.qty} pcs</span>
+                    <b className="shrink-0">Rs {c.amount.toLocaleString()}</b>
+                    <span className="bg-slate-100 px-2 py-0.5 rounded-full text-[11px] font-black shrink-0 w-14 text-center">
+                      {catTotal > 0 ? ((c.amount / catTotal) * 100).toFixed(1) : "0.0"}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
