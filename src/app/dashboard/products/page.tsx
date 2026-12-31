@@ -245,7 +245,7 @@ export default function ProductsPage() {
   function parseCSV(text: string): ImportRow[] {
     const lines = text.split(/\r?\n/).filter((l) => l.trim());
     if (lines.length < 2) return [];
-    const header = lines[0].split(",").map((h) => h.trim().toLowerCase());
+    const header = lines[0].split(",").map((h) => h.replace(/["\uFEFF]/g, "").trim().toLowerCase());
     const idx = (n: string) => header.indexOf(n);
     const rows: ImportRow[] = [];
     for (let i = 1; i < lines.length; i++) {

@@ -103,7 +103,7 @@ function SalesPageInner() {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); setReceiptBtn((b) => (b === 0 ? 1 : 0)); }
       else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (receiptBtn === 0) { printReceipt(); setReceiptBtn(1); } else closeReceipt(); }
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeReceipt(); }
-      else if (e.key === "F8" || e.key === "F9") { e.preventDefault(); e.stopPropagation(); }
+      else if (e.key === "F8" || e.key === "Shift") { e.preventDefault(); e.stopPropagation(); }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -133,7 +133,7 @@ function SalesPageInner() {
         box?.focus(); box?.select();
       }
       if (e.key === "F8") { e.preventDefault(); void holdBill(); }
-      if (e.key === "F9") {
+      if (e.code === "ShiftRight") {
         e.preventDefault();
         if (receipt || cashPopup) return;
         if (cart.length === 0) return alert("Cart empty");
@@ -520,9 +520,9 @@ async function checkout(autoPrint = false) {
   return (
     <>
       {cleanMode && <style>{`aside{display:none !important;}`}</style>}
-      <div className="p-4 flex gap-4 no-print">
-        <div className="flex-1 min-w-0">
-          <div className="flex justify-between items-center mb-3">
+            <div className="p-4 flex gap-4 no-print relative">
+        <div className="absolute left-4 right-4 top-4 z-40">
+          <div className="hidden">
             <h2 className="text-xl font-black tracking-tight flex items-center gap-2">🛒 Madina Mega Mart Shewa - POS</h2>
             <div className="flex gap-2 items-center">
               <label className="bg-white border px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">🖨️ Printer:
@@ -539,7 +539,7 @@ async function checkout(autoPrint = false) {
               <input
                 id="pos-search"
                 className="w-full bg-white border px-4 py-3 pr-10 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
-                placeholder="🔍 Scan barcode or name - Madina Mart"
+                placeholder="🔍 Scan barcode or name"
                 value={search}
                 onChange={(e) => {
                   if (/^[a-zA-Z ]+$/.test(e.target.value)) setLastScanned(null);
@@ -572,18 +572,12 @@ async function checkout(autoPrint = false) {
               {cleanMode ? "⬅️ Full POS" : "🧹 Clean POS"}
             </button>
           </div>
-          <p className="text-xs text-slate-500 mb-3">📍 Madina Mega Mart Shewa — {paperSize} Bill — 100% Offline • No Internet Needed</p>
+          <p className="hidden">📍 Madina Mega Mart Shewa</p>
 
           {/* ✅ CLEAN MODE: grid gayab, sirf Scan hint */}
-          {cleanMode && (
-  <div className="bg-white rounded-2xl border overflow-hidden mt-1">
-    {!search.trim() && !lastScanned ? (
-      <div className="p-8 text-center">
-        <p className="text-4xl">📷</p>
-        <p className="font-black mt-2 text-lg">Scan ya Search karo</p>
-        <p className="text-sm text-slate-500">Upar naam ya barcode likho — neeche table me product aa jayega, phir Add dabao</p>
-      </div>
-    ) : !lastScanned && displayedProducts.length === 0 ? (
+         {(search.trim() || lastScanned) && (
+    <div className="bg-white rounded-2xl border-2 border-slate-900 overflow-hidden mt-1 shadow-2xl max-h-[70vh] overflow-y-auto">
+        {!search.trim() && !lastScanned ? null : !lastScanned && displayedProducts.length === 0 ? (
       <p className="p-8 text-center text-slate-400 text-sm">Koi product nahi mila — naam / barcode dobara likho</p>
     ) : (
       <table className="w-full text-sm">
@@ -656,7 +650,7 @@ async function checkout(autoPrint = false) {
   </div>
 )}
 
-          {!cleanMode && (!search.trim() && !lastScanned ? (
+          {false && (!search.trim() && !lastScanned ? (
             <div className="bg-white rounded-2xl border p-8 text-center mt-1">
               <p className="text-4xl">📷</p>
               <p className="font-black mt-2 text-lg">Scan ya Search karo</p>
@@ -712,13 +706,13 @@ async function checkout(autoPrint = false) {
           ))}
         </div>
 
-         <div className="w-150 shrink-0 space-y-3">
+        <div className="w-full shrink-0 space-y-3 mt-16">
           <div className="bg-white p-4 rounded-2xl border">
             <div className="flex justify-between items-center mb-2">
               <h3 className="font-black">🛒 Cart ({cart.length}) - Rs.{total.toLocaleString()}</h3>
               <span className="bg-slate-900 text-white px-2 py-1 rounded text-[11px] font-bold">Print {paperSize}</span>
             </div>
-            <p className="text-[11px] text-slate-400 mb-2">Scan barcode to add - Madina Mart Shewa</p>
+             
             {saleType === "udhar" ? (
               <div className="space-y-2 mb-2">
                 <input className="w-full bg-amber-50 border border-amber-200 px-3 py-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-500" placeholder="👤 ① YAHAN Naam likho — e.g Salim" value={udharName} onChange={(e) => setUdharName(e.target.value)} list="udhar-customers" />
