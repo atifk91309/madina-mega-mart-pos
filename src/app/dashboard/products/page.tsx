@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { getDb, bulkImportProducts, getAllCategories, saveProduct, deleteProduct, type Product } from "@/lib/db";
-
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
 const DEFAULT_CATEGORIES = ["GENERAL", "Mobile Accessories", "Manyari", "Cosmetics", "Other"];
 
 type ImportRow = { name: string; price: number; cost: number; barcode: string; stock: number; category: string; company: string };
@@ -50,6 +51,7 @@ export default function ProductsPage() {
   const [form, setForm] = useState({ name: "", price: "", cost: "", barcode: "", stock: "", category: "GENERAL", company: "" });
   const [editId, setEditId] = useState<number | null>(null);
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [importMsg, setImportMsg] = useState("");
   const [barcodeNotice, setBarcodeNotice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -188,22 +190,56 @@ export default function ProductsPage() {
     void load(); void loadCategories();
   }
 
-  function downloadTemplate() {
-    const csv = "name,price,cost,barcode,stock,category,company\nLAYS CHIPS,200,180,8901234567890,100,GENERAL,Lays\nPEPSI 500ML,120,100,8901234567891,50,GENERAL,Pepsi\n";
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "products-template.csv"; a.click();
-    URL.revokeObjectURL(url);
+    function csvCell(v: unknown): string {
+    const s = String(v ?? "");
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   }
-  function downloadJsonTemplate() {
-    const json = JSON.stringify([
-      { name: "LAYS CHIPS", price: 200, cost: 180, barcode: "8901234567890", stock: 100, category: "GENERAL", company: "Lays" },
-      { name: "PEPSI 500ML", price: 120, cost: 100, barcode: "8901234567891", stock: 50, category: "GENERAL", company: "Pepsi" }
-    ], null, 2);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "products-template.json"; a.click();
-    URL.revokeObjectURL(url);
+
+  async function exportProducts(kind: "csv" | "json") {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const db = await getDb();
+      const rows = catFilter === "All"
+        ? await db.select<Product[]>("SELECT * FROM products ORDER BY category COLLATE NOCASE, name COLLATE NOCASE")
+        : await db.select<Product[]>("SELECT * FROM products WHERE category = $1 ORDER BY name COLLATE NOCASE", [catFilter]);
+      if (rows.length === 0) return alert(catFilter === "All" ? "Koi product nahi hai" : `${catFilter} me koi product nahi hai`);
+
+      const data = rows.map((p) => ({
+        name: p.name,
+        price: p.price,
+        cost: p.cost,
+        barcode: p.barcode || "",
+        stock: p.stock,
+        category: p.category || "GENERAL",
+        company: p.company || "",
+      }));
+
+      const stamp = new Date().toISOString().slice(0, 10);
+      const catName = catFilter === "All" ? "all" : catFilter.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const fileName = `madina-products-${catName}-${stamp}.${kind}`;
+
+      const path = await saveDialog({
+        defaultPath: fileName,
+        filters: [{ name: kind === "csv" ? "Excel CSV" : "JSON", extensions: [kind] }],
+      });
+      if (!path) return;
+
+      const text = kind === "csv"
+        ? "\uFEFF" + [
+            "name,price,cost,barcode,stock,category,company,profit,stock_value,sell_value",
+            ...data.map((p) => [p.name, p.price, p.cost, p.barcode, p.stock, p.category, p.company, p.price - p.cost, p.cost * Math.max(0, p.stock), p.price * Math.max(0, p.stock)].map(csvCell).join(",")),
+          ].join("\r\n")
+        : JSON.stringify(data, null, 2);
+
+      await writeTextFile(path, text);
+      setImportMsg(`✅ ${rows.length.toLocaleString()} products (${catFilter === "All" ? "All Categories" : catFilter}) save ho gaye: ${path}`);
+      setTimeout(() => setImportMsg(""), 8000);
+    } catch (err) {
+      alert("Export fail: " + String(err));
+    } finally {
+      setExporting(false);
+    }
   }
 
   function parseCSV(text: string): ImportRow[] {
@@ -319,8 +355,8 @@ export default function ProductsPage() {
         <div className="flex justify-between items-start gap-4">
           <div><h3 className="font-black text-lg">📥 Bulk Import — CSV / JSON — 30,000 in 1 Minute</h3><p className="text-slate-400 text-sm mt-1">JSON file ho to JSON Import dabao • CSV ho to CSV Import • Duplicate barcode auto-update • Category + Company bhi import hogi</p>{importMsg && <p className="text-emerald-400 font-bold text-sm mt-1">{importMsg}</p>}</div>
           <div className="flex gap-2 shrink-0 flex-wrap justify-end">
-            <button onClick={downloadTemplate} className="bg-white text-slate-900 px-3 py-2.5 rounded-xl font-bold text-xs">⬇️ CSV Template</button>
-            <button onClick={downloadJsonTemplate} className="bg-white text-slate-900 px-3 py-2.5 rounded-xl font-bold text-xs">⬇️ JSON Template</button>
+                        <button onClick={() => void exportProducts("csv")} disabled={exporting} className="bg-white text-slate-900 px-3 py-2.5 rounded-xl font-bold text-xs disabled:opacity-50">{exporting ? "⏳ Saving..." : `⬇️ Export CSV (${catFilter})`}</button>
+            <button onClick={() => void exportProducts("json")} disabled={exporting} className="bg-white text-slate-900 px-3 py-2.5 rounded-xl font-bold text-xs disabled:opacity-50">{exporting ? "⏳ Saving..." : `⬇️ Export JSON (${catFilter})`}</button>
             <button onClick={() => fileRef.current?.click()} disabled={importing} className="bg-emerald-500 px-4 py-2.5 rounded-xl font-bold text-xs disabled:opacity-50">{importing ? "Importing..." : "📥 Import CSV"}</button>
             <button onClick={() => jsonRef.current?.click()} disabled={importing} className="bg-blue-500 px-4 py-2.5 rounded-xl font-bold text-xs disabled:opacity-50">📄 Import JSON</button>
             <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />

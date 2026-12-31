@@ -189,16 +189,6 @@ export default function Dashboard() {
         <div><h2 className="text-3xl font-black tracking-tight">Dashboard</h2><p className="text-slate-500 mt-1">Madina Mega Mart • Shewa — Today Overview • {new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</p></div>
         <Link href="/dashboard/sales" className="bg-slate-900 text-white px-5 py-3 rounded-xl font-bold">+ New Sale →</Link>
       </div>
-      <div className="grid grid-cols-3 gap-4 mt-6">
-        {cards.map((c) => (
-          <div key={c.label} className={`${card} ${c.bg}`}>
-            <div className="flex justify-between"><p className="text-slate-600 text-sm font-bold">{c.label}</p><span className={`w-9 h-9 rounded-xl flex items-center justify-center ${c.color}`}>{c.icon}</span></div>
-            <p className={`text-3xl font-black mt-2 tracking-tight ${c.valueColor}`}>{c.value}</p>
-            <p className="text-slate-500 text-xs mt-1 font-medium">{c.sub}</p>
-          </div>
-        ))}
-      </div>
-
       <div className="bg-slate-900 text-white p-5 rounded-2xl mt-4 flex justify-between items-center gap-4 flex-wrap">
         <div>
           <h3 className="font-black text-lg">💾 Data Backup — Safe Rakho</h3>
@@ -214,6 +204,16 @@ export default function Dashboard() {
           </label>
         </div>
       </div>
+      <div className="grid grid-cols-3 gap-4 mt-6">
+        {cards.map((c) => (
+          <div key={c.label} className={`${card} ${c.bg}`}>
+            <div className="flex justify-between"><p className="text-slate-600 text-sm font-bold">{c.label}</p><span className={`w-9 h-9 rounded-xl flex items-center justify-center ${c.color}`}>{c.icon}</span></div>
+            <p className={`text-3xl font-black mt-2 tracking-tight ${c.valueColor}`}>{c.value}</p>
+            <p className="text-slate-500 text-xs mt-1 font-medium">{c.sub}</p>
+          </div>
+        ))}
+      </div>
+ 
 
       <div className="grid grid-cols-2 gap-4 mt-4">
         <div className="bg-white rounded-2xl border p-5 flex items-center gap-5">
@@ -251,12 +251,7 @@ export default function Dashboard() {
             <p className="text-xs mt-1 flex items-center gap-2"><span className="w-3 h-3 bg-green-500 rounded-full inline-block shrink-0"></span> Profit — Rs {stockProfit.toLocaleString()} ({stockProfitPct}%)</p>
           </div>
         </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4 mt-4">
-        <Link href="/dashboard/sales" className="bg-emerald-600 hover:bg-emerald-700 text-white p-7 rounded-2xl flex items-center gap-4 transition"><span className="text-5xl">🛒</span><span><span className="block text-2xl font-black">Start New Sale</span><span className="text-emerald-100 text-sm">Cash & Udhar • Print Receipt</span></span></Link>
-        <Link href="/dashboard/products" className="bg-slate-900 hover:bg-slate-800 text-white p-7 rounded-2xl flex items-center gap-4 transition"><span className="text-5xl">📦</span><span><span className="block text-2xl font-black">Manage Products</span><span className="text-slate-400 text-sm">Add • Edit • Stock • Barcode</span></span></Link>
-      </div>
+      </div> 
 
       <div className="bg-white rounded-2xl border p-6 mt-4">
         <div className="flex justify-between items-center">

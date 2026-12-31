@@ -78,6 +78,7 @@ function SalesPageInner() {
   const [paperSize, setPaperSize] = useState<PaperSize>("80mm");
   const [printing, setPrinting] = useState(false);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [cashPopup, setCashPopup] = useState(false);
   const [receiptBtn, setReceiptBtn] = useState(0);
   const [lastAddedId, setLastAddedId] = useState<number | null>(null);
   const displayedProducts = products.slice(0, visibleCount);
@@ -132,7 +133,14 @@ function SalesPageInner() {
         box?.focus(); box?.select();
       }
       if (e.key === "F8") { e.preventDefault(); void holdBill(); }
-      if (e.key === "F9") { e.preventDefault(); void checkout(true); }
+      if (e.key === "F9") {
+        e.preventDefault();
+        if (receipt || cashPopup) return;
+        if (cart.length === 0) return alert("Cart empty");
+        if (saleType === "udhar") { void checkout(false); return; }
+        setCashPopup(true);
+        setTimeout(() => { const el = document.getElementById("cash-popup-input") as HTMLInputElement | null; el?.focus(); el?.select(); }, 50);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -409,7 +417,8 @@ async function checkout(autoPrint = false) {
       khataAmount: saleType === "udhar" ? total : 0,
       khataNote: saleType === "udhar" ? `Sale - ${custName}` : "",
     });
-    setReceiptBtn(autoPrint ? 1 : 0);
+    setCashPopup(false);
+    setReceiptBtn(1);
     setReceipt({ id: saleId, items: [...cart], total, cash: cashVal, change: changeVal, type: saleType, customerName: custName, date: new Date().toLocaleString() });
     if (autoPrint) {
       const html = buildReceiptHtml({ id: saleId, items: cart.map((c) => ({ name: c.p.name, qty: Number(c.qty || 0), price: Number(c.price || 0) })), total, cash: cashVal, change: changeVal, type: saleType, customerName: custName, date: new Date().toISOString() });
@@ -512,7 +521,7 @@ async function checkout(autoPrint = false) {
     <>
       {cleanMode && <style>{`aside{display:none !important;}`}</style>}
       <div className="p-4 flex gap-4 no-print">
-        <div className="flex-2">
+        <div className="flex-1 min-w-0">
           <div className="flex justify-between items-center mb-3">
             <h2 className="text-xl font-black tracking-tight flex items-center gap-2">🛒 Madina Mega Mart Shewa - POS</h2>
             <div className="flex gap-2 items-center">
@@ -703,7 +712,7 @@ async function checkout(autoPrint = false) {
           ))}
         </div>
 
-         <div className="w-110 shrink-0 space-y-3">
+         <div className="w-150 shrink-0 space-y-3">
           <div className="bg-white p-4 rounded-2xl border">
             <div className="flex justify-between items-center mb-2">
               <h3 className="font-black">🛒 Cart ({cart.length}) - Rs.{total.toLocaleString()}</h3>
@@ -726,8 +735,8 @@ async function checkout(autoPrint = false) {
               {cart.map((c) => (
                   <div key={c.p.id} id={`cart-item-${c.p.id}`} className={`flex justify-between items-center py-2 text-sm gap-2 px-2 rounded-lg ${c.p.id === lastAddedId ? "bg-emerald-100" : ""}`}>
                   <div className="min-w-0">
-                    <p className="truncate font-bold">{c.p.name}</p>
-                    <p className="text-[11px] text-slate-500">Qty <input type="number" min={1} value={c.qty} onChange={(e) => setCartQty(c.p.id, e.target.value, c.p.stock)} onFocus={(e) => e.target.select()} className="w-12 text-center border rounded outline-none font-bold" /> @ Rs <input type="number" value={c.price} onChange={(e) => setCartPrice(c.p.id, e.target.value)} onFocus={(e) => e.target.select()} className="w-16 text-center border rounded outline-none font-bold" /></p>
+                                        <p className="truncate font-bold text-base">{c.p.name}</p>
+                    <p className="text-xs text-slate-500 mt-1">Qty <input type="number" min={1} value={c.qty} onChange={(e) => setCartQty(c.p.id, e.target.value, c.p.stock)} onFocus={(e) => e.target.select()} className="w-16 text-center border rounded-lg py-1 outline-none font-bold text-sm focus:ring-2 focus:ring-purple-500" /> @ Rs <input type="number" value={c.price} onChange={(e) => setCartPrice(c.p.id, e.target.value)} onFocus={(e) => e.target.select()} className="w-24 text-center border rounded-lg py-1 outline-none font-bold text-sm focus:ring-2 focus:ring-purple-500" /></p>
                   </div>
                   <span className="flex gap-1 items-center shrink-0"><b>Rs {Number(c.price || 0) * Number(c.qty || 0)}</b><button onClick={() => removeOne(c.p.id)} className="bg-red-100 text-red-600 px-2 rounded">-</button><button onClick={() => removeAll(c.p.id)} className="text-slate-400 text-xs">✕</button></span>
                 </div>
@@ -782,6 +791,34 @@ async function checkout(autoPrint = false) {
           )}
         </div>
       </div>
+            {cashPopup && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 no-print">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-sm text-center">
+            <p className="text-sm font-bold text-slate-500">💵 Cash Received</p>
+            <p className="text-4xl font-black mt-1">Rs {total.toLocaleString()}</p>
+            <p className="text-xs text-slate-400 mt-1">{cart.length} items • Customer ne kitne diye?</p>
+            <input
+              id="cash-popup-input"
+              type="number"
+              value={paid}
+              onChange={(e) => setPaid(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { e.preventDefault(); void checkout(false); }
+                else if (e.key === "Escape") { e.preventDefault(); setCashPopup(false); setTimeout(() => document.getElementById("pos-search")?.focus(), 0); }
+              }}
+              placeholder={String(total)}
+              className="w-full bg-slate-50 border-2 border-emerald-500 px-4 py-4 rounded-2xl mt-4 text-center text-3xl font-black outline-none focus:ring-4 focus:ring-emerald-200"
+            />
+            <p className="mt-3 text-lg font-black">Change: <span className={change >= 0 ? "text-emerald-600" : "text-red-500"}>Rs {change.toLocaleString()}</span></p>
+            <div className="flex gap-2 mt-4">
+              <button onClick={() => { setCashPopup(false); setTimeout(() => document.getElementById("pos-search")?.focus(), 0); }} className="flex-1 bg-slate-100 py-3 rounded-xl font-bold">Esc • Cancel</button>
+              <button onClick={() => void checkout(false)} disabled={checkingOut} className="flex-1 bg-emerald-600 text-white py-3 rounded-xl font-black disabled:opacity-50">{checkingOut ? "⏳ Saving..." : "Enter • Done ✓"}</button>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-3">Cash khaali chhoro to pura Rs {total.toLocaleString()} samjha jayega • Print nahi hoga</p>
+          </div>
+        </div>
+      )}
+
 
       {receipt && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 no-print">
